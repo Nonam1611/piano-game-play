@@ -1,10 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Play, Edit3, Trash2, Upload, Search, Target } from 'lucide-react';
+import { Play, Edit3, Trash2, Upload, Search, Target, Bot } from 'lucide-react';
 import { SongRecord } from '../types/piano';
 
 interface LibraryViewProps {
   songs: SongRecord[];
   onPlaySong: (song: SongRecord) => void;
+  onAutoPlaySong: (song: SongRecord) => void;
   onPracticeSong: (song: SongRecord) => void;
   onEditSong: (song: SongRecord) => void;
   onDeleteSong: (id: string) => void;
@@ -14,6 +15,7 @@ interface LibraryViewProps {
 export const LibraryView: React.FC<LibraryViewProps> = ({
   songs,
   onPlaySong,
+  onAutoPlaySong,
   onPracticeSong,
   onEditSong,
   onDeleteSong,
@@ -153,6 +155,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   >
                     <Play className="w-3.5 h-3.5" />
                     Chơi
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onAutoPlaySong(song)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#06B6D4]/15 text-[#06B6D4] border border-[#06B6D4]/30 hover:bg-[#06B6D4]/25 transition-colors whitespace-nowrap"
+                  >
+                    <Bot className="w-3.5 h-3.5" />
+                    Auto-Play
                   </button>
                   <button
                     type="button"

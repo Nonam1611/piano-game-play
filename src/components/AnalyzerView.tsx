@@ -17,6 +17,7 @@ import {
   inferChordsFromNotes,
 } from '../utils/melodyAnalyzer';
 import { getAiAmtCapabilities } from '../utils/aiAmtAdapter';
+import { audioEngine } from '../utils/audioEngine';
 import { PianoRollEditor } from './PianoRollEditor';
 
 interface AnalyzerViewProps {
@@ -34,7 +35,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   const [isDragging, setIsDragging] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [sensitivity, setSensitivity] = useState<AnalysisSensitivity>('melody');
+  const [sensitivity, setSensitivity] = useState<AnalysisSensitivity>('balanced');
   const [draftSong, setDraftSong] = useState<SongRecord | null>(activeDraftSong);
   const [cachedBuffer, setCachedBuffer] = useState<AudioBuffer | null>(null);
   const [savedNotice, setSavedNotice] = useState(false);
@@ -51,6 +52,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   }, [activeDraftSong]);
 
   const handleFile = async (file: File) => {
+    void audioEngine.unlock();
     setErrorMsg(null);
     setSavedNotice(false);
     setIsAnalyzing(true);
@@ -70,6 +72,7 @@ export const AnalyzerView: React.FC<AnalyzerViewProps> = ({
   };
 
   const handleReAnalyze = async (nextSens: AnalysisSensitivity) => {
+    void audioEngine.unlock();
     setSensitivity(nextSens);
     if (!draftSong) return;
     if (!cachedBuffer && !draftSong.audioBlob) return;

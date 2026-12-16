@@ -9,6 +9,8 @@ const STORE_SETTINGS = 'settings';
 
 export const DEFAULT_SETTINGS: UserSettings = {
   id: 'default',
+  keyboardRange: '5oct',
+  keyboardOctaveShift: 0,
   keyMapping: { ...DEFAULT_KEY_MAPPING },
   gradeThresholds: {
     S: 95,
@@ -147,9 +149,18 @@ export async function loadUserSettings(): Promise<UserSettings> {
       req.onerror = () => reject(req.error);
     });
     if (!saved) return { ...DEFAULT_SETTINGS };
+    const validRanges = new Set(['2oct', '3oct', '4oct', '5oct']);
+    const loadedRange = validRanges.has(saved.keyboardRange)
+      ? saved.keyboardRange
+      : DEFAULT_SETTINGS.keyboardRange;
+    const loadedShift = Number.isFinite(saved.keyboardOctaveShift)
+      ? Math.max(-2, Math.min(1, Math.round(saved.keyboardOctaveShift)))
+      : 0;
     return {
       ...DEFAULT_SETTINGS,
       ...saved,
+      keyboardRange: loadedRange,
+      keyboardOctaveShift: loadedShift,
       keyMapping: { ...DEFAULT_KEY_MAPPING, ...(saved.keyMapping || {}) },
       gradeThresholds: { ...DEFAULT_SETTINGS.gradeThresholds, ...(saved.gradeThresholds || {}) },
       tolerances: { ...DEFAULT_SETTINGS.tolerances, ...(saved.tolerances || {}) },

@@ -7,9 +7,13 @@ export type NavTab =
   | 'statistics'
   | 'settings';
 
+export type KeyboardRangeId = '2oct' | '3oct' | '4oct' | '5oct';
+
 export type InstrumentType = 'grand' | 'electric' | 'musicbox';
 
-export type PlayMode = 'free' | 'falling' | 'practice' | 'challenge';
+export type PlayMode = 'free' | 'falling' | 'practice' | 'challenge' | 'autoplay';
+
+export type BackgroundMusicMode = 'off' | 'accompaniment' | 'ambient' | 'original';
 
 export type GamePhase = 'idle' | 'playing' | 'paused' | 'finished';
 
@@ -24,8 +28,8 @@ export type AnalysisStatus = 'builtin' | 'dsp_ready' | 'midi_ready' | 'edited';
 export type DifficultyLevel = 'Cơ bản' | 'Trung bình' | 'Nâng cao';
 
 export interface KeyConfig {
-  pitch: number; // MIDI 60..84
-  noteName: string; // e.g., "C4", "C#4"
+  pitch: number; // MIDI 36..96
+  noteName: string; // e.g., "C2", "C#4", "C7"
   isBlack: boolean;
   frequency: number;
   whiteIndex: number;
@@ -33,12 +37,22 @@ export interface KeyConfig {
   widthPercent: number;
 }
 
-/** Map from MIDI pitch (60..84) -> KeyboardEvent.code (e.g. "KeyZ", "Digit2") */
+export interface KeyboardRangeConfig {
+  id: KeyboardRangeId;
+  label: string;
+  shortLabel: string;
+  minMidi: number;
+  maxMidi: number;
+  totalKeys: number;
+  whiteCount: number;
+}
+
+/** Map from base MIDI pitch (e.g. 60..88) -> KeyboardEvent.code (e.g. "KeyZ", "Digit2") */
 export type KeyMapping = Record<number, string>;
 
 export interface NoteEvent {
   id: string;
-  pitch: number; // MIDI pitch 60..84
+  pitch: number; // MIDI pitch 36..96
   noteName: string; // e.g., "C4"
   startTime: number; // seconds
   duration: number; // seconds
@@ -143,6 +157,8 @@ export interface TimingTolerances {
 
 export interface UserSettings {
   id: 'default';
+  keyboardRange: KeyboardRangeId;
+  keyboardOctaveShift: number;
   keyMapping: KeyMapping;
   gradeThresholds: GradeThresholds;
   tolerances: TimingTolerances;

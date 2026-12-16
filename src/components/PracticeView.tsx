@@ -46,10 +46,10 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
     <div className="flex-1 overflow-y-auto p-5 lg:p-8 space-y-6 max-w-5xl w-full mx-auto pb-20 md:pb-8">
       <div className="border-b border-white/10 pb-4">
         <h1 className="text-xl lg:text-2xl font-bold text-white">
-          Trung tâm 4 Chế độ Luyện tập
+          Trung tâm Chế độ Luyện tập &amp; Auto-Play
         </h1>
         <p className="text-xs sm:text-sm text-slate-400 mt-1">
-          Chọn bài hát, chế độ rèn luyện phù hợp và vùng lặp A–B để tập nhuần nhuyễn từng đoạn nhạc.
+          Chọn bài hát, chế độ rèn luyện hoặc nghe máy tính tự động trình diễn, và tùy chỉnh vùng lặp A–B.
         </p>
       </div>
 
@@ -171,13 +171,13 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
         </div>
       </div>
 
-      {/* All 4 Modes Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      {/* Other Modes Cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-5 rounded-xl bg-[#121621] border border-white/10 flex flex-col justify-between gap-4">
           <div className="space-y-1.5">
             <h3 className="text-sm font-semibold text-white">Mode 1 — Free Play (Tự do)</h3>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Không chấm điểm, không giới hạn thời gian. Thích hợp thử hợp âm, bật Metronome và thu âm tự do.
+              Không chấm điểm, không giới hạn thời gian. Thích hợp thử hợp âm, bật nhạc nền và thu âm tự do.
             </p>
           </div>
           <button
@@ -218,6 +218,22 @@ export const PracticeView: React.FC<PracticeViewProps> = ({
             className="w-full py-2 rounded-lg text-xs font-semibold bg-amber-500 text-[#090B12] hover:bg-amber-400 transition-colors"
           >
             Nhận Thử thách
+          </button>
+        </div>
+
+        <div className="p-5 rounded-xl bg-[#121621] border border-[#06B6D4]/25 flex flex-col justify-between gap-4">
+          <div className="space-y-1.5">
+            <h3 className="text-sm font-semibold text-white">Mode 5 — Auto-Play (Tự chơi)</h3>
+            <p className="text-xs text-slate-400 leading-relaxed">
+              Máy tính tự động đánh các phím đàn theo nốt nhạc và nhạc nền ở tốc độ bạn chọn để nghe mẫu.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onLaunchPractice(selectedSong, 'autoplay', { speed })}
+            className="w-full py-2 rounded-lg text-xs font-semibold bg-[#06B6D4] text-[#090B12] hover:bg-[#22D3EE] transition-colors"
+          >
+            Chạy Auto-Play
           </button>
         </div>
       </div>

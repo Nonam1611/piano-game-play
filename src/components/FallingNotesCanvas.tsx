@@ -1,6 +1,12 @@
 import React, { useEffect, useRef } from 'react';
-import { GamePhase, JudgmentFeedback, KeyMapping, NoteEvent } from '../types/piano';
-import { formatKeyCodeLabel, KEY_BY_PITCH, WHITE_KEYS } from '../utils/musicTheory';
+import {
+  GamePhase,
+  JudgmentFeedback,
+  KeyboardRangeId,
+  KeyMapping,
+  NoteEvent,
+} from '../types/piano';
+import { formatKeyCodeLabel, getKeyboardLayout } from '../utils/musicTheory';
 
 interface Particle {
   x: number;
@@ -14,6 +20,7 @@ interface Particle {
 }
 
 interface FallingNotesCanvasProps {
+  rangeId: KeyboardRangeId;
   notes: NoteEvent[];
   currentTimeRef: React.MutableRefObject<number>;
   phase: GamePhase;
@@ -25,6 +32,7 @@ interface FallingNotesCanvasProps {
 }
 
 export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
+  rangeId,
   notes,
   currentTimeRef,
   phase,
@@ -38,6 +46,9 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const particlesRef = useRef<Particle[]>([]);
   const spawnedHitIdsRef = useRef<Set<string>>(new Set());
+
+  const layoutPropRef = useRef(getKeyboardLayout(rangeId));
+  layoutPropRef.current = getKeyboardLayout(rangeId);
 
   const notesPropRef = useRef(notes);
   notesPropRef.current = notes;
@@ -108,6 +119,9 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
 
       const ctx = canvas.getContext('2d');
       if (ctx && width > 0 && height > 0) {
+        const layout = layoutPropRef.current;
+        const whiteCount = layout.whiteKeys.length;
+        const keyByPitch = layout.keyByPitch;
         const currentNotes = notesPropRef.current;
         const currentPhase = phasePropRef.current;
         const currentActiveKeys = activeKeysPropRef.current;
@@ -130,11 +144,11 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
         const pxPerSec = hitLineY / lookAhead;
         const nowTime = currentTimeRef.current;
 
-        // Vertical lane guides
+        // Vertical lane guides (violet dividers at every C octave boundary)
         ctx.lineWidth = 1;
-        for (let i = 0; i <= WHITE_KEYS.length; i++) {
-          const x = Math.round((i / WHITE_KEYS.length) * width) + 0.5;
-          ctx.strokeStyle = i % 7 === 0 ? 'rgba(139,92,246,0.16)' : 'rgba(255,255,255,0.04)';
+        for (let i = 0; i <= whiteCount; i++) {
+          const x = Math.round((i / whiteCount) * width) + 0.5;
+          ctx.strokeStyle = i % 7 === 0 ? 'rgba(139,92,246,0.22)' : 'rgba(255,255,255,0.04)';
           ctx.beginPath();
           ctx.moveTo(x, 0);
           ctx.lineTo(x, hitLineY);
@@ -157,7 +171,7 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
 
         // Active pressed key light beams
         currentActiveKeys.forEach((pitch) => {
-          const key = KEY_BY_PITCH.get(pitch);
+          const key = keyByPitch.get(pitch);
           if (!key) return;
           const x = (key.xPercent / 100) * width;
           const w = (key.widthPercent / 100) * width;
@@ -181,7 +195,7 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
 
           if (noteBottomY < -20 || noteTopY > height + 30) continue;
 
-          const key = KEY_BY_PITCH.get(note.pitch);
+          const key = keyByPitch.get(note.pitch);
           if (!key) continue;
 
           if (note.hit && !spawnedHitIdsRef.current.has(note.id)) {
@@ -251,13 +265,13 @@ export const FallingNotesCanvas: React.FC<FallingNotesCanvasProps> = ({
           ctx.lineWidth = 1;
           ctx.stroke();
 
-          if (!note.hit && noteHeight >= 22 && w >= 18) {
+          if (!note.hit && noteHeight >= 22 && w >= 15) {
             ctx.fillStyle = note.missed ? '#E2E8F0' : key.isBlack ? '#090B12' : '#FFFFFF';
-            ctx.font = `700 ${w < 26 ? 10 : 11}px "JetBrains Mono", monospace`;
+            ctx.font = `700 ${w < 24 ? 9 : 11}px "JetBrains Mono", monospace`;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
             const shortcut = formatKeyCodeLabel(mapping[key.pitch] || '');
-            const labelText = showLabels ? shortcut : key.noteName;
+            const labelText = showLabels && shortcut ? shortcut : key.noteName;
             ctx.fillText(labelText, x + w / 2, noteBottomY - 4);
           }
 

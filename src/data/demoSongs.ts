@@ -113,7 +113,7 @@ export const STARTER_SONGS: SongRecord[] = [
   ),
   buildPublicDomainSong(
     'builtin-fur-elise',
-    'Für Elise (Trích đoạn mở đầu)',
+    'Für Elise (Piano 2 tay mở đầu)',
     'Ludwig van Beethoven (Public Domain)',
     118,
     [
@@ -121,47 +121,73 @@ export const STARTER_SONGS: SongRecord[] = [
       { pitch: 76, beat: 1, len: 0.5 }, { pitch: 75, beat: 1.5, len: 0.5 },
       { pitch: 76, beat: 2, len: 0.5 }, { pitch: 71, beat: 2.5, len: 0.5 },
       { pitch: 74, beat: 3, len: 0.5 }, { pitch: 72, beat: 3.5, len: 0.5 },
-      { pitch: 69, beat: 4, len: 1.5 },
-
+      // Bar 1 Am bass + melody
+      { pitch: 45, beat: 4, len: 0.5 }, { pitch: 69, beat: 4, len: 1.5 },
+      { pitch: 52, beat: 4.5, len: 0.5 }, { pitch: 57, beat: 5, len: 0.5 },
       { pitch: 60, beat: 5.5, len: 0.5 }, { pitch: 64, beat: 6, len: 0.5 },
-      { pitch: 69, beat: 6.5, len: 0.5 }, { pitch: 71, beat: 7, len: 1.5 },
+      { pitch: 69, beat: 6.5, len: 0.5 },
+      // Bar 2 E7 bass + melody
+      { pitch: 40, beat: 7, len: 0.5 }, { pitch: 71, beat: 7, len: 1.5 },
+      { pitch: 52, beat: 7.5, len: 0.5 }, { pitch: 56, beat: 8, len: 0.5 },
       { pitch: 64, beat: 8.5, len: 0.5 }, { pitch: 68, beat: 9, len: 0.5 },
-      { pitch: 71, beat: 9.5, len: 0.5 }, { pitch: 72, beat: 10, len: 1.5 },
+      { pitch: 71, beat: 9.5, len: 0.5 },
+      // Bar 3 Am bass + melody
+      { pitch: 45, beat: 10, len: 0.5 }, { pitch: 72, beat: 10, len: 1.5 },
+      { pitch: 52, beat: 10.5, len: 0.5 }, { pitch: 57, beat: 11, len: 0.5 },
 
       { pitch: 64, beat: 11.5, len: 0.5 },
       { pitch: 76, beat: 12, len: 0.5 }, { pitch: 75, beat: 12.5, len: 0.5 },
       { pitch: 76, beat: 13, len: 0.5 }, { pitch: 75, beat: 13.5, len: 0.5 },
       { pitch: 76, beat: 14, len: 0.5 }, { pitch: 71, beat: 14.5, len: 0.5 },
       { pitch: 74, beat: 15, len: 0.5 }, { pitch: 72, beat: 15.5, len: 0.5 },
-      { pitch: 69, beat: 16, len: 1.5 },
-
+      // Repeat cadence with left hand
+      { pitch: 45, beat: 16, len: 0.5 }, { pitch: 69, beat: 16, len: 1.5 },
+      { pitch: 52, beat: 16.5, len: 0.5 }, { pitch: 57, beat: 17, len: 0.5 },
       { pitch: 60, beat: 17.5, len: 0.5 }, { pitch: 64, beat: 18, len: 0.5 },
-      { pitch: 69, beat: 18.5, len: 0.5 }, { pitch: 71, beat: 19, len: 1.5 },
+      { pitch: 69, beat: 18.5, len: 0.5 },
+      { pitch: 40, beat: 19, len: 0.5 }, { pitch: 71, beat: 19, len: 1.5 },
+      { pitch: 52, beat: 19.5, len: 0.5 }, { pitch: 56, beat: 20, len: 0.5 },
       { pitch: 64, beat: 20.5, len: 0.5 }, { pitch: 72, beat: 21, len: 0.5 },
-      { pitch: 71, beat: 21.5, len: 0.5 }, { pitch: 69, beat: 22, len: 2 },
+      { pitch: 71, beat: 21.5, len: 0.5 },
+      { pitch: 45, beat: 22, len: 2 }, { pitch: 57, beat: 22, len: 2 }, { pitch: 69, beat: 22, len: 2 },
     ],
     'Trung bình'
   ),
   buildPublicDomainSong(
     'builtin-canon-d',
-    'Canon in D (Giai điệu chủ đề)',
+    'Canon in D (Cổ điển 2 tay)',
     'Johann Pachelbel (Public Domain)',
     92,
     [
-      { pitch: 78, beat: 0, len: 2 }, { pitch: 76, beat: 2, len: 2 },
-      { pitch: 74, beat: 4, len: 2 }, { pitch: 73, beat: 6, len: 2 },
-      { pitch: 71, beat: 8, len: 2 }, { pitch: 69, beat: 10, len: 2 },
-      { pitch: 71, beat: 12, len: 2 }, { pitch: 73, beat: 14, len: 2 },
+      // Measure 1-4: Treble theme + Iconic Pachelbel bass D3-A2-B2-F#2-G2-D2-G2-A2
+      { pitch: 50, beat: 0, len: 2 }, { pitch: 78, beat: 0, len: 2 },
+      { pitch: 45, beat: 2, len: 2 }, { pitch: 76, beat: 2, len: 2 },
+      { pitch: 47, beat: 4, len: 2 }, { pitch: 74, beat: 4, len: 2 },
+      { pitch: 42, beat: 6, len: 2 }, { pitch: 73, beat: 6, len: 2 },
+      { pitch: 43, beat: 8, len: 2 }, { pitch: 71, beat: 8, len: 2 },
+      { pitch: 38, beat: 10, len: 2 }, { pitch: 69, beat: 10, len: 2 },
+      { pitch: 43, beat: 12, len: 2 }, { pitch: 71, beat: 12, len: 2 },
+      { pitch: 45, beat: 14, len: 2 }, { pitch: 73, beat: 14, len: 2 },
 
+      // Flowing arpeggiated continuation with bass roots
+      { pitch: 50, beat: 16, len: 2 },
       { pitch: 74, beat: 16, len: 1 }, { pitch: 78, beat: 17, len: 1 },
+      { pitch: 45, beat: 18, len: 2 },
       { pitch: 81, beat: 18, len: 1 }, { pitch: 79, beat: 19, len: 1 },
+      { pitch: 47, beat: 20, len: 2 },
       { pitch: 78, beat: 20, len: 1 }, { pitch: 74, beat: 21, len: 1 },
+      { pitch: 42, beat: 22, len: 2 },
       { pitch: 78, beat: 22, len: 1 }, { pitch: 76, beat: 23, len: 1 },
 
+      { pitch: 43, beat: 24, len: 2 },
       { pitch: 74, beat: 24, len: 1 }, { pitch: 71, beat: 25, len: 1 },
+      { pitch: 38, beat: 26, len: 2 },
       { pitch: 74, beat: 26, len: 1 }, { pitch: 73, beat: 27, len: 1 },
+      { pitch: 43, beat: 28, len: 2 },
       { pitch: 71, beat: 28, len: 1 }, { pitch: 67, beat: 29, len: 1 },
+      { pitch: 45, beat: 30, len: 2 },
       { pitch: 69, beat: 30, len: 1 }, { pitch: 76, beat: 31, len: 1 },
+      { pitch: 50, beat: 32, len: 2 }, { pitch: 74, beat: 32, len: 2 },
     ],
     'Trung bình'
   ),

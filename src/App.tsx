@@ -11,14 +11,21 @@ import {
   Timer,
   Repeat,
   Upload,
+  Headphones,
+  Bot,
+  Music2,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import { STARTER_SONGS } from './data/demoSongs';
 import {
+  BackgroundMusicMode,
   EvaluationReport,
   GamePhase,
   InstrumentType,
   JudgmentFeedback,
   JudgmentTier,
+  KeyboardRangeId,
   KeyConfig,
   LiveScoreState,
   NavTab,
@@ -32,8 +39,11 @@ import {
 } from './types/piano';
 import { audioEngine } from './utils/audioEngine';
 import {
+  foldMidiToPlayableRange,
+  getEffectiveKeyMapping,
+  getKeyboardLayout,
   invertKeyMapping,
-  KEY_BY_PITCH,
+  KEYBOARD_RANGES,
   midiToName,
 } from './utils/musicTheory';
 import {
@@ -47,7 +57,7 @@ import {
   saveSongRecord,
   saveUserSettings,
 } from './utils/storageDb';
-import { decodeAudioBlob } from './utils/melodyAnalyzer';
+import { decodeAudioBlob, inferChordsFromNotes } from './utils/melodyAnalyzer';
 import { evaluatePerformance } from './utils/scoringEngine';
 import { MidiDeviceInfo, webMidiManager, WebMidiStatus } from './utils/webMidi';
 
@@ -74,13 +84,25 @@ const INITIAL_LIVE_SCORE: LiveScoreState = {
   totalNotes: 0,
 };
 
-function cloneNotesForPlay(notes: NoteEvent[]): NoteEvent[] {
-  return notes.map((n) => ({
-    ...n,
-    hit: false,
-    missed: false,
-    judgment: undefined,
-  }));
+function cloneNotesForPlay(
+  notes: NoteEvent[],
+  minMidi?: number,
+  maxMidi?: number
+): NoteEvent[] {
+  return notes.map((n) => {
+    const pitch =
+      minMidi !== undefined && maxMidi !== undefined
+        ? foldMidiToPlayableRange(n.pitch, minMidi, maxMidi)
+        : n.pitch;
+    return {
+      ...n,
+      pitch,
+      noteName: midiToName(pitch),
+      hit: false,
+      missed: false,
+      judgment: undefined,
+    };
+  });
 }
 
 export default function App() {
@@ -108,7 +130,13 @@ export default function App() {
   const [phase, setPhase] = useState<GamePhase>('idle');
   const [playMode, setPlayMode] = useState<PlayMode>('falling');
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1);
-  const [backingVolume, setBackingVolume] = useState<number>(0);
+  const [backingVolume, setBackingVolume] = useState<number>(0.24);
+  const [bgMusicMode, setBgMusicMode] = useState<BackgroundMusicMode>('accompaniment');
+  const [autoPlayMelody, setAutoPlayMelody] = useState<boolean>(false);
+  const [autoPlayLoop, setAutoPlayLoop] = useState<boolean>(false);
+  const autoTriggeredIdsRef = useRef<Set<string>>(new Set());
+  const autoKeyOffTimersRef = useRef<Map<number, number>>(new Map());
+  const lastAccompBeatRef = useRef<number>(-1);
 
   // Practice A-B Loop & Wait-for-key
   const [waitForKey, setWaitForKey] = useState<boolean>(true);
@@ -167,13 +195,59 @@ export default function App() {
   const [midiStatus, setMidiStatus] = useState<WebMidiStatus>('no-devices');
   const [midiDevices, setMidiDevices] = useState<MidiDeviceInfo[]>([]);
 
-  // Dynamic inverted keymap
-  const codeToKeyMap = useMemo(
-    () => invertKeyMapping(settings.keyMapping),
-    [settings.keyMapping]
+  // Dynamic keyboard layout & octave-shifted QWERTY mapping
+  const keyboardLayout = useMemo(
+    () => getKeyboardLayout(settings.keyboardRange),
+    [settings.keyboardRange]
   );
 
-  // Hydrate IndexedDB on boot
+  const minOctaveShift =
+    keyboardLayout.config.minMidi <= 36
+      ? -2
+      : keyboardLayout.config.minMidi <= 48
+      ? -1
+      : 0;
+  const maxOctaveShift = keyboardLayout.config.maxMidi >= 96 ? 1 : 0;
+
+  const effectiveOctaveShift = Math.max(
+    minOctaveShift,
+    Math.min(maxOctaveShift, settings.keyboardOctaveShift)
+  );
+
+  const effectiveKeyMapping = useMemo(
+    () =>
+      getEffectiveKeyMapping(
+        settings.keyMapping,
+        effectiveOctaveShift,
+        keyboardLayout.config.minMidi,
+        keyboardLayout.config.maxMidi
+      ),
+    [
+      settings.keyMapping,
+      effectiveOctaveShift,
+      keyboardLayout.config.minMidi,
+      keyboardLayout.config.maxMidi,
+    ]
+  );
+
+  const codeToKeyMap = useMemo(
+    () => invertKeyMapping(effectiveKeyMapping, keyboardLayout.keyByPitch),
+    [effectiveKeyMapping, keyboardLayout.keyByPitch]
+  );
+
+  const stageScrollRef = useRef<HTMLDivElement | null>(null);
+
+  // Center horizontal stage scroll around Middle C on smaller screens when range changes
+  useEffect(() => {
+    const el = stageScrollRef.current;
+    if (!el || el.scrollWidth <= el.clientWidth + 4) return;
+    const c4Key = keyboardLayout.keyByPitch.get(60);
+    if (!c4Key) return;
+    const targetX = (c4Key.xPercent / 100) * el.scrollWidth - el.clientWidth * 0.38;
+    el.scrollLeft = Math.max(0, targetX);
+  }, [keyboardLayout, activeTab]);
+
+  // Hydrate IndexedDB on boot & refresh built-in classical starter arrangements
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -185,18 +259,41 @@ export default function App() {
 
       if (cancelled) return;
 
+      const starterById = new Map(STARTER_SONGS.map((s) => [s.id, s]));
+      let resolvedSongs: SongRecord[];
+
       if (dbSongs.length === 0) {
         for (const s of STARTER_SONGS) {
           await saveSongRecord(s);
         }
-        setSongs(STARTER_SONGS);
-        setSelectedSongId(STARTER_SONGS[0].id);
+        resolvedSongs = STARTER_SONGS;
       } else {
-        setSongs(dbSongs);
-        setSelectedSongId(dbSongs[0].id);
-        setNotesState(cloneNotesForPlay(dbSongs[0].notes));
-        setLiveScore({ ...INITIAL_LIVE_SCORE, totalNotes: dbSongs[0].notes.length });
+        resolvedSongs = dbSongs.map((s) => {
+          const updatedStarter = starterById.get(s.id);
+          if (updatedStarter && s.analysisStatus === 'builtin') {
+            const refreshed: SongRecord = {
+              ...updatedStarter,
+              bestScore: s.bestScore,
+              bestGrade: s.bestGrade,
+            };
+            void saveSongRecord(refreshed);
+            return refreshed;
+          }
+          return s;
+        });
       }
+
+      const initLayout = getKeyboardLayout(dbSettings.keyboardRange);
+      setSongs(resolvedSongs);
+      setSelectedSongId(resolvedSongs[0].id);
+      setNotesState(
+        cloneNotesForPlay(
+          resolvedSongs[0].notes,
+          initLayout.config.minMidi,
+          initLayout.config.maxMidi
+        )
+      );
+      setLiveScore({ ...INITIAL_LIVE_SCORE, totalNotes: resolvedSongs[0].notes.length });
 
       setSessions(dbSessions);
       setSettings(dbSettings);
@@ -207,6 +304,19 @@ export default function App() {
       cancelled = true;
     };
   }, []);
+
+  const songChords = useMemo(() => {
+    if (selectedSong.chords && selectedSong.chords.length > 0) return selectedSong.chords;
+    const inferred = inferChordsFromNotes(selectedSong.notes);
+    return inferred.length > 0
+      ? inferred
+      : [
+          { time: 0, label: 'C' },
+          { time: 4, label: 'F' },
+          { time: 8, label: 'G' },
+          { time: 12, label: 'C' },
+        ];
+  }, [selectedSong]);
 
   // Decode selected song's audioBlob if present for optional backing track
   useEffect(() => {
@@ -220,14 +330,18 @@ export default function App() {
           if (!cancelled) {
             backingBufferRef.current = buf;
             setHasBackingAudio(true);
+            setBgMusicMode((prev) => (prev === 'off' ? 'off' : 'original'));
           }
         })
         .catch(() => {
           if (!cancelled) {
             backingBufferRef.current = null;
             setHasBackingAudio(false);
+            setBgMusicMode((prev) => (prev === 'original' ? 'accompaniment' : prev));
           }
         });
+    } else {
+      setBgMusicMode((prev) => (prev === 'original' ? 'accompaniment' : prev));
     }
     return () => {
       cancelled = true;
@@ -254,6 +368,38 @@ export default function App() {
     audioEngine.setBackingVolume(backingVolume);
   }, [backingVolume]);
 
+  useEffect(() => {
+    const shouldRunAmbient =
+      backingVolume > 0 &&
+      activeTab === 'piano' &&
+      ((bgMusicMode === 'ambient' && (playMode === 'free' || phase === 'playing')) ||
+        (bgMusicMode === 'accompaniment' && playMode === 'free'));
+
+    audioEngine.setAmbientBg(
+      shouldRunAmbient,
+      bgMusicMode === 'ambient' ? 76 : Math.round((selectedSong?.bpm || 96) * playbackSpeed)
+    );
+
+    return () => {
+      audioEngine.setAmbientBg(false, 76);
+    };
+  }, [bgMusicMode, backingVolume, activeTab, playMode, phase, selectedSong?.bpm, playbackSpeed]);
+
+  // Unlock AudioContext on first user interaction anywhere in the app
+  useEffect(() => {
+    const unlockOnce = () => {
+      void audioEngine.unlock();
+    };
+    window.addEventListener('pointerdown', unlockOnce, { once: true });
+    window.addEventListener('touchstart', unlockOnce, { once: true });
+    window.addEventListener('keydown', unlockOnce, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('keydown', unlockOnce);
+    };
+  }, []);
+
   // Recording Timer Ticker
   useEffect(() => {
     if (recordingState !== 'recording') return;
@@ -271,7 +417,7 @@ export default function App() {
 
   const spawnJudgment = useCallback(
     (tier: JudgmentTier, label: string, points: number, pitch: number) => {
-      const key = KEY_BY_PITCH.get(pitch);
+      const key = keyboardLayout.keyByPitch.get(pitch);
       const xPercent = key ? key.xPercent + key.widthPercent / 2 : 50;
       const item: JudgmentFeedback = {
         id: `${Date.now()}-${Math.random()}`,
@@ -283,7 +429,7 @@ export default function App() {
       };
       setJudgments((prev) => [...prev.slice(-10), item]);
     },
-    []
+    [keyboardLayout.keyByPitch]
   );
 
   const flashWrongKey = useCallback((pitch: number) => {
@@ -303,9 +449,15 @@ export default function App() {
   }, []);
 
   const startBackingIfEnabled = useCallback(
-    (song: SongRecord, atSongSec: number, speed: number, mode: PlayMode) => {
+    (
+      song: SongRecord,
+      atSongSec: number,
+      speed: number,
+      mode: PlayMode,
+      bgMode: BackgroundMusicMode = bgMusicMode
+    ) => {
       const buf = backingBufferRef.current;
-      if (!buf || backingVolume <= 0 || mode === 'practice') return;
+      if (!buf || bgMode !== 'original' || backingVolume <= 0 || mode === 'practice') return;
       const lead = song.audioLeadOffset ?? 0;
       const delta = atSongSec - lead;
       audioEngine.startBackingAudio(
@@ -315,7 +467,7 @@ export default function App() {
         delta < 0 ? -delta / speed : 0
       );
     },
-    [backingVolume]
+    [backingVolume, bgMusicMode]
   );
 
   const resetSongState = useCallback(
@@ -328,16 +480,22 @@ export default function App() {
     ) => {
       audioEngine.stopBackingAudio();
       audioEngine.stopAllNotes();
+      autoKeyOffTimersRef.current.forEach((tid) => window.clearTimeout(tid));
+      autoKeyOffTimersRef.current.clear();
+      setActiveKeys(new Set());
 
       const effMode = overrideMode ?? playMode;
       const effSpeed = overrideSpeed ?? playbackSpeed;
 
       songTimeRef.current = startOffsetSec;
       setDisplayTime(startOffsetSec);
+      lastAccompBeatRef.current = -1;
 
-      const fresh = cloneNotesForPlay(song.notes).map((n) =>
-        n.startTime < startOffsetSec ? { ...n, hit: true } : n
-      );
+      const fresh = cloneNotesForPlay(
+        song.notes,
+        keyboardLayout.config.minMidi,
+        keyboardLayout.config.maxMidi
+      ).map((n) => (n.startTime < startOffsetSec ? { ...n, hit: true } : n));
       notesRef.current = fresh;
       setNotesState(fresh);
 
@@ -350,6 +508,7 @@ export default function App() {
       setLiveScore(initScore);
       setJudgments([]);
       setTargetKeys(new Set());
+      autoTriggeredIdsRef.current.clear();
       songActivePlayedRef.current.clear();
       songPlayedLogRef.current = [];
       setIsResultOpen(false);
@@ -359,12 +518,18 @@ export default function App() {
         startBackingIfEnabled(song, startOffsetSec, effSpeed, effMode);
       }
     },
-    [playMode, playbackSpeed, startBackingIfEnabled]
+    [
+      keyboardLayout.config.maxMidi,
+      keyboardLayout.config.minMidi,
+      playMode,
+      playbackSpeed,
+      startBackingIfEnabled,
+    ]
   );
 
   const handleTogglePlay = useCallback(() => {
     if (playMode === 'free') return;
-    audioEngine.ensureContext();
+    void audioEngine.unlock();
     if (phase === 'idle' || phase === 'finished') {
       const startAt = playMode === 'practice' && loopEnabled ? loopStart : 0;
       resetSongState(selectedSong, 'playing', startAt);
@@ -414,7 +579,7 @@ export default function App() {
     });
     songActivePlayedRef.current.clear();
 
-    if (playMode === 'free') return;
+    if (playMode === 'free' || playMode === 'autoplay') return;
 
     const report = evaluatePerformance(
       selectedSong.notes,
@@ -476,8 +641,11 @@ export default function App() {
       const currentNotes = notesRef.current;
       let nextTime = songTimeRef.current + dt;
       let waitingInPractice = false;
+      const isAutoDriving =
+        playMode === 'autoplay' ||
+        (autoPlayMelody && (playMode === 'falling' || playMode === 'practice'));
 
-      if (playMode === 'practice' && waitForKey) {
+      if (playMode === 'practice' && waitForKey && !isAutoDriving) {
         const blockingNote = currentNotes.find(
           (n) => !n.hit && !n.missed && n.startTime <= nextTime && n.startTime >= loopStart
         );
@@ -490,9 +658,13 @@ export default function App() {
       // Handle A-B Loop in Practice mode
       if (playMode === 'practice' && loopEnabled && nextTime >= loopEnd) {
         songTimeRef.current = loopStart;
-        const resetNotes = cloneNotesForPlay(selectedSong.notes).map((n) =>
-          n.startTime < loopStart ? { ...n, hit: true } : n
-        );
+        autoTriggeredIdsRef.current.clear();
+        lastAccompBeatRef.current = -1;
+        const resetNotes = cloneNotesForPlay(
+          selectedSong.notes,
+          keyboardLayout.config.minMidi,
+          keyboardLayout.config.maxMidi
+        ).map((n) => (n.startTime < loopStart ? { ...n, hit: true } : n));
         notesRef.current = resetNotes;
         setNotesState(resetNotes);
         setDisplayTime(loopStart);
@@ -502,6 +674,30 @@ export default function App() {
 
       songTimeRef.current = nextTime;
 
+      // Synced Web Audio Accompaniment (Chords + Bass + Soft Rhythm)
+      if (bgMusicMode === 'accompaniment' && backingVolume > 0 && !waitingInPractice) {
+        const secPerBeat = 60 / Math.max(40, selectedSong.bpm || 110);
+        const firstNoteStart = currentNotes[0]?.startTime ?? 0;
+        if (nextTime >= Math.max(0, firstNoteStart - secPerBeat)) {
+          const beatIdx = Math.floor(Math.max(0, nextTime) / secPerBeat);
+          if (beatIdx !== lastAccompBeatRef.current) {
+            lastAccompBeatRef.current = beatIdx;
+            let chordLabel = songChords[beatIdx % songChords.length]?.label || 'C';
+            for (let c = songChords.length - 1; c >= 0; c--) {
+              if (songChords[c].time <= nextTime + 0.15) {
+                chordLabel = songChords[c].label;
+                break;
+              }
+            }
+            audioEngine.playAccompanimentBeat(
+              chordLabel,
+              beatIdx,
+              secPerBeat / Math.max(0.4, playbackSpeed)
+            );
+          }
+        }
+      }
+
       let mutated = false;
       const activeTargets = new Set<number>();
       const missWindowSec = settings.tolerances.okMs / 1000;
@@ -510,12 +706,62 @@ export default function App() {
         const n = currentNotes[i];
         if (n.hit || n.missed) continue;
 
+        if (
+          isAutoDriving &&
+          !autoTriggeredIdsRef.current.has(n.id) &&
+          n.startTime <= nextTime &&
+          nextTime - n.startTime <= 0.25
+        ) {
+          autoTriggeredIdsRef.current.add(n.id);
+          const durSec = Math.max(0.14, n.duration / playbackSpeed);
+          audioEngine.playNoteForDuration(n.pitch, durSec, n.velocity);
+          n.hit = true;
+          n.judgment = 'perfect';
+          mutated = true;
+
+          if (playMode === 'autoplay') {
+            liveScoreRef.current = {
+              ...liveScoreRef.current,
+              perfect: liveScoreRef.current.perfect + 1,
+              combo: liveScoreRef.current.combo + 1,
+              maxCombo: Math.max(liveScoreRef.current.maxCombo, liveScoreRef.current.combo + 1),
+              points: liveScoreRef.current.points + 100,
+            };
+          }
+
+          setActiveKeys((prev) => {
+            const next = new Set(prev);
+            next.add(n.pitch);
+            return next;
+          });
+          const prevTimer = autoKeyOffTimersRef.current.get(n.pitch);
+          if (prevTimer !== undefined) {
+            window.clearTimeout(prevTimer);
+          }
+          const flashMs = Math.min(600, Math.max(120, Math.round(durSec * 900)));
+          const tid = window.setTimeout(() => {
+            autoKeyOffTimersRef.current.delete(n.pitch);
+            setActiveKeys((prev) => {
+              if (!prev.has(n.pitch)) return prev;
+              const next = new Set(prev);
+              next.delete(n.pitch);
+              return next;
+            });
+          }, flashMs);
+          autoKeyOffTimersRef.current.set(n.pitch, tid);
+          continue;
+        }
+
         const diff = n.startTime - nextTime;
         if (diff <= 0.16 && diff >= -missWindowSec) {
           activeTargets.add(n.pitch);
         }
 
-        if ((playMode === 'falling' || playMode === 'challenge') && nextTime - n.startTime > missWindowSec) {
+        if (
+          !isAutoDriving &&
+          (playMode === 'falling' || playMode === 'challenge') &&
+          nextTime - n.startTime > missWindowSec
+        ) {
           n.missed = true;
           n.judgment = 'miss';
           mutated = true;
@@ -540,6 +786,10 @@ export default function App() {
       }
 
       if (nextTime >= selectedSong.duration) {
+        if (playMode === 'autoplay' && autoPlayLoop) {
+          resetSongState(selectedSong, 'playing', 0, playbackSpeed, 'autoplay');
+          return;
+        }
         void completeSongAndEvaluate();
         return;
       }
@@ -550,16 +800,23 @@ export default function App() {
     rafId = requestAnimationFrame(step);
     return () => cancelAnimationFrame(rafId);
   }, [
+    autoPlayLoop,
+    autoPlayMelody,
+    backingVolume,
+    bgMusicMode,
     completeSongAndEvaluate,
+    keyboardLayout.config.maxMidi,
+    keyboardLayout.config.minMidi,
     loopEnabled,
     loopEnd,
     loopStart,
     phase,
     playMode,
     playbackSpeed,
-    selectedSong.duration,
-    selectedSong.notes,
+    resetSongState,
+    selectedSong,
     settings.tolerances.okMs,
+    songChords,
     spawnJudgment,
     waitForKey,
   ]);
@@ -768,6 +1025,24 @@ export default function App() {
         return;
       }
 
+      if (e.code === 'ArrowLeft' || e.code === 'Minus') {
+        e.preventDefault();
+        const nextShift = Math.max(minOctaveShift, effectiveOctaveShift - 1);
+        if (nextShift !== settings.keyboardOctaveShift) {
+          updateSettings({ ...settings, keyboardOctaveShift: nextShift });
+        }
+        return;
+      }
+
+      if (e.code === 'ArrowRight' || e.code === 'Equal') {
+        e.preventDefault();
+        const nextShift = Math.min(maxOctaveShift, effectiveOctaveShift + 1);
+        if (nextShift !== settings.keyboardOctaveShift) {
+          updateSettings({ ...settings, keyboardOctaveShift: nextShift });
+        }
+        return;
+      }
+
       const key = codeToKeyMap.get(e.code);
       if (key) {
         e.preventDefault();
@@ -798,11 +1073,16 @@ export default function App() {
   }, [
     activeTab,
     codeToKeyMap,
+    effectiveOctaveShift,
     handleTogglePlay,
     handleUserNoteOff,
     handleUserNoteOn,
     isResultOpen,
+    maxOctaveShift,
+    minOctaveShift,
     playMode,
+    settings,
+    updateSettings,
   ]);
 
   // Web MIDI Listener
@@ -948,6 +1228,7 @@ export default function App() {
       loopEnabled?: boolean;
     }
   ) => {
+    void audioEngine.unlock();
     await handleSaveAnalyzedSong(song);
     setSelectedSongId(song.id);
     setPlayMode(mode);
@@ -974,6 +1255,7 @@ export default function App() {
   };
 
   const handleReplaySessionOnPiano = (session: PerformanceSession) => {
+    void audioEngine.unlock();
     const notes: NoteEvent[] = session.playedNotes.map((pn, idx) => ({
       id: `replay-${idx}`,
       pitch: pn.pitch,
@@ -999,9 +1281,9 @@ export default function App() {
     };
     setSongs((prev) => [tempSong, ...prev.filter((s) => s.id !== tempSong.id)]);
     setSelectedSongId(tempSong.id);
-    setPlayMode('falling');
+    setPlayMode('autoplay');
     setActiveTab('piano');
-    resetSongState(tempSong, 'playing', 0, 1, 'falling');
+    resetSongState(tempSong, 'playing', 0, 1, 'autoplay');
   };
 
   const formatTime = (sec: number) => {
@@ -1064,6 +1346,7 @@ export default function App() {
           <LibraryView
             songs={songs}
             onPlaySong={(song) => void handleStartPlayingSong(song, 'falling')}
+            onAutoPlaySong={(song) => void handleStartPlayingSong(song, 'autoplay')}
             onPracticeSong={(song) =>
               void handleStartPlayingSong(song, 'practice', {
                 speed: 0.75,
@@ -1207,7 +1490,7 @@ export default function App() {
 
               {/* Mode, Speed, Sound, Metronome, Recording */}
               <div className="flex flex-wrap items-center gap-2">
-                {/* 4 Modes Selector */}
+                {/* 5 Modes Selector */}
                 <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-[#161B28] border border-white/10">
                   {(
                     [
@@ -1215,6 +1498,7 @@ export default function App() {
                       { id: 'falling', label: 'Nốt rơi' },
                       { id: 'practice', label: 'Luyện tập' },
                       { id: 'challenge', label: 'Thử thách' },
+                      { id: 'autoplay', label: 'Auto-Play' },
                     ] as const
                   ).map((m) => (
                     <button
@@ -1227,7 +1511,9 @@ export default function App() {
                       }}
                       className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
                         playMode === m.id
-                          ? 'bg-[#8B5CF6] text-white'
+                          ? m.id === 'autoplay'
+                            ? 'bg-[#06B6D4] text-[#090B12] font-semibold'
+                            : 'bg-[#8B5CF6] text-white'
                           : 'text-slate-400 hover:text-white'
                       }`}
                     >
@@ -1270,28 +1556,182 @@ export default function App() {
                   <option value="musicbox">Hộp nhạc</option>
                 </select>
 
-                {/* Backing Audio Toggle (only if uploaded song has audio) */}
-                {hasBackingAudio && playMode !== 'free' && (
+                {/* Keyboard Range Selector (2-5 octaves) */}
+                <select
+                  aria-label="Phạm vi bàn phím"
+                  value={settings.keyboardRange}
+                  onChange={(e) => {
+                    const nextRange = e.target.value as KeyboardRangeId;
+                    const nextLayout = getKeyboardLayout(nextRange);
+                    const nextMin =
+                      nextLayout.config.minMidi <= 36
+                        ? -2
+                        : nextLayout.config.minMidi <= 48
+                        ? -1
+                        : 0;
+                    const nextMax = nextLayout.config.maxMidi >= 96 ? 1 : 0;
+                    const clampedShift = Math.max(
+                      nextMin,
+                      Math.min(nextMax, settings.keyboardOctaveShift)
+                    );
+                    updateSettings({
+                      ...settings,
+                      keyboardRange: nextRange,
+                      keyboardOctaveShift: clampedShift,
+                    });
+                    if (phase === 'idle') {
+                      const nextNotes = cloneNotesForPlay(
+                        selectedSong.notes,
+                        nextLayout.config.minMidi,
+                        nextLayout.config.maxMidi
+                      );
+                      notesRef.current = nextNotes;
+                      setNotesState(nextNotes);
+                    }
+                  }}
+                  className="px-2 py-1.5 rounded-lg bg-[#161B28] border border-white/10 text-xs text-slate-200"
+                  title="Mở rộng hoặc thu gọn số quãng tám bàn phím Piano"
+                >
+                  {(Object.keys(KEYBOARD_RANGES) as KeyboardRangeId[]).map((rid) => (
+                    <option key={rid} value={rid}>
+                      {KEYBOARD_RANGES[rid].shortLabel}
+                    </option>
+                  ))}
+                </select>
+
+                {/* QWERTY Octave Shift Control */}
+                {keyboardLayout.config.totalKeys > 25 && (
+                  <div
+                    className="inline-flex items-center rounded-lg bg-[#161B28] border border-white/10 px-1 py-0.5 gap-0.5 text-xs"
+                    title="Dịch chuyển vùng phím máy tính (Phím tắt: ← / → hoặc - / +)"
+                  >
+                    <button
+                      type="button"
+                      disabled={effectiveOctaveShift <= minOctaveShift}
+                      onClick={() =>
+                        updateSettings({
+                          ...settings,
+                          keyboardOctaveShift: Math.max(
+                            minOctaveShift,
+                            effectiveOctaveShift - 1
+                          ),
+                        })
+                      }
+                      className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-30"
+                      aria-label="Hạ 1 quãng phím máy tính"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="font-mono text-[11px] tabular-nums px-1 text-slate-200 whitespace-nowrap">
+                      {midiToName(60 + effectiveOctaveShift * 12)}–{midiToName(84 + effectiveOctaveShift * 12)}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={effectiveOctaveShift >= maxOctaveShift}
+                      onClick={() =>
+                        updateSettings({
+                          ...settings,
+                          keyboardOctaveShift: Math.min(
+                            maxOctaveShift,
+                            effectiveOctaveShift + 1
+                          ),
+                        })
+                      }
+                      className="p-1 rounded text-slate-300 hover:text-white disabled:opacity-30"
+                      aria-label="Nâng 1 quãng phím máy tính"
+                    >
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+
+                {/* Quick Nghe mẫu toggle in Falling/Practice */}
+                {(playMode === 'falling' || playMode === 'practice') && (
                   <button
                     type="button"
                     onClick={() => {
-                      const next = backingVolume > 0 ? 0 : 0.22;
-                      setBackingVolume(next);
-                      if (next > 0 && phase === 'playing') {
-                        startBackingIfEnabled(selectedSong, songTimeRef.current, playbackSpeed, playMode);
-                      } else if (next === 0) {
-                        audioEngine.stopBackingAudio();
-                      }
+                      void audioEngine.unlock();
+                      setAutoPlayMelody((prev) => !prev);
                     }}
-                    className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
-                      backingVolume > 0
-                        ? 'bg-[#06B6D4]/15 border-[#06B6D4]/40 text-[#06B6D4]'
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors whitespace-nowrap ${
+                      autoPlayMelody
+                        ? 'bg-[#8B5CF6]/20 border-[#8B5CF6]/50 text-[#C4B5FD]'
                         : 'bg-[#161B28] border-white/10 text-slate-400 hover:text-white'
                     }`}
+                    title="Tự động phát tiếng đàn Piano theo các nốt rơi để nghe thử"
                   >
-                    {backingVolume > 0 ? 'Nhạc gốc: Bật' : 'Nhạc gốc: Tắt'}
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">
+                      {autoPlayMelody ? 'Nghe mẫu: Bật' : 'Nghe mẫu'}
+                    </span>
                   </button>
                 )}
+
+                {/* Background Music (Nhạc nền) Selector + Volume */}
+                <div className="flex items-center gap-1.5">
+                  <div className="inline-flex items-center rounded-lg bg-[#161B28] border border-white/10 px-2 py-1 gap-1.5">
+                    <Music2
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        bgMusicMode !== 'off' && backingVolume > 0
+                          ? 'text-[#06B6D4]'
+                          : 'text-slate-500'
+                      }`}
+                    />
+                    <select
+                      aria-label="Nhạc nền"
+                      value={bgMusicMode}
+                      onChange={(e) => {
+                        void audioEngine.unlock();
+                        const nextMode = e.target.value as BackgroundMusicMode;
+                        setBgMusicMode(nextMode);
+                        if (nextMode !== 'off' && backingVolume === 0) {
+                          setBackingVolume(0.24);
+                        }
+                        if (nextMode === 'original' && phase === 'playing') {
+                          startBackingIfEnabled(
+                            selectedSong,
+                            songTimeRef.current,
+                            playbackSpeed,
+                            playMode,
+                            'original'
+                          );
+                        } else {
+                          audioEngine.stopBackingAudio();
+                        }
+                      }}
+                      className="bg-transparent text-xs text-slate-200 focus:outline-none"
+                      title="Chọn kiểu nhạc nền"
+                    >
+                      <option value="accompaniment" className="bg-[#161B28]">
+                        Nhạc nền: Đệm hợp âm
+                      </option>
+                      <option value="ambient" className="bg-[#161B28]">
+                        Nhạc nền: Studio Chill
+                      </option>
+                      {hasBackingAudio && (
+                        <option value="original" className="bg-[#161B28]">
+                          Nhạc nền: Nhạc gốc
+                        </option>
+                      )}
+                      <option value="off" className="bg-[#161B28]">
+                        Nhạc nền: Tắt
+                      </option>
+                    </select>
+                  </div>
+                  {bgMusicMode !== 'off' && (
+                    <input
+                      aria-label="Âm lượng nhạc nền"
+                      type="range"
+                      min={0.05}
+                      max={0.8}
+                      step={0.05}
+                      value={backingVolume}
+                      onChange={(e) => setBackingVolume(Number(e.target.value))}
+                      className="hidden sm:block w-12 accent-[#06B6D4]"
+                      title="Âm lượng nhạc nền"
+                    />
+                  )}
+                </div>
 
                 {/* Metronome */}
                 <button
@@ -1464,6 +1904,39 @@ export default function App() {
               </div>
             )}
 
+            {/* Auto-Play Mode Bar */}
+            {playMode === 'autoplay' && (
+              <div className="shrink-0 px-4 lg:px-6 py-1.5 bg-[#121622] border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-4">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-[#06B6D4]">
+                    <Bot className="w-3.5 h-3.5" />
+                    Chế độ Auto-Play · Máy tính đang tự động trình diễn theo nốt nhạc
+                  </span>
+                  <label className="flex items-center gap-2 text-slate-200 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoPlayLoop}
+                      onChange={(e) => setAutoPlayLoop(e.target.checked)}
+                      className="accent-[#06B6D4]"
+                    />
+                    <Repeat className="w-3.5 h-3.5 text-[#06B6D4]" />
+                    <span>Tự động lặp lại bài</span>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPlayMode('falling');
+                    resetSongState(selectedSong, 'idle', 0, playbackSpeed, 'falling');
+                  }}
+                  className="px-3 py-1 rounded-md text-xs font-medium bg-[#1B2132] text-white hover:bg-[#252D44] border border-white/10 transition-colors whitespace-nowrap"
+                >
+                  Chuyển sang Tự chơi (Nốt rơi)
+                </button>
+              </div>
+            )}
+
             {/* Live Score & Progress HUD */}
             {playMode !== 'free' && (
               <div className="shrink-0 px-4 lg:px-6 py-2 bg-[#090B12] border-b border-white/5 flex items-center justify-between gap-4 text-xs">
@@ -1479,22 +1952,37 @@ export default function App() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-5 font-mono tabular-nums shrink-0">
-                  <div>
-                    <span className="text-slate-400 mr-1.5 font-sans">Điểm:</span>
-                    <span className="text-white font-bold text-sm">
-                      {liveScore.points.toLocaleString('vi-VN')}
-                    </span>
+                {playMode === 'autoplay' ? (
+                  <div className="flex items-center gap-5 font-mono tabular-nums shrink-0">
+                    <div>
+                      <span className="text-slate-400 mr-1.5 font-sans">Nốt đã trình diễn:</span>
+                      <span className="text-[#06B6D4] font-bold text-sm">
+                        {liveScore.perfect} / {liveScore.totalNotes}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 mr-1.5 font-sans">Tốc độ:</span>
+                      <span className="text-white font-bold text-sm">{playbackSpeed}x</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-slate-400 mr-1.5 font-sans">Chính xác:</span>
-                    <span className="text-[#06B6D4] font-bold text-sm">{liveAccuracy}%</span>
+                ) : (
+                  <div className="flex items-center gap-5 font-mono tabular-nums shrink-0">
+                    <div>
+                      <span className="text-slate-400 mr-1.5 font-sans">Điểm:</span>
+                      <span className="text-white font-bold text-sm">
+                        {liveScore.points.toLocaleString('vi-VN')}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 mr-1.5 font-sans">Chính xác:</span>
+                      <span className="text-[#06B6D4] font-bold text-sm">{liveAccuracy}%</span>
+                    </div>
+                    <div>
+                      <span className="text-slate-400 mr-1.5 font-sans">Combo:</span>
+                      <span className="text-[#8B5CF6] font-bold text-sm">{liveScore.combo}x</span>
+                    </div>
                   </div>
-                  <div>
-                    <span className="text-slate-400 mr-1.5 font-sans">Combo:</span>
-                    <span className="text-[#8B5CF6] font-bold text-sm">{liveScore.combo}x</span>
-                  </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -1505,64 +1993,116 @@ export default function App() {
               </div>
             )}
 
-            {/* Main Falling Notes + Virtual Piano Stage */}
-            <div className="flex-1 min-h-0 flex flex-col">
-              {playMode === 'free' ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#07090F] to-[#101524] space-y-3">
-                  <p className="text-sm font-semibold text-white">
-                    Chế độ Chơi Tự do (Free Play)
-                  </p>
-                  <p className="text-xs text-slate-400 max-w-md leading-relaxed">
-                    Nhấn phím bất kỳ bằng chuột, cảm ứng đa điểm, bàn phím máy tính hoặc đàn MIDI ngoài. Hỗ trợ giữ phím ngân tự nhiên và đánh hợp âm nhiều nốt cùng lúc.
-                  </p>
-                  <div className="flex flex-wrap justify-center gap-2 pt-1 text-xs font-mono text-slate-300">
-                    <span>Đang nhấn:</span>
-                    <span className="text-[#06B6D4]">
-                      {activeKeys.size > 0
-                        ? Array.from(activeKeys)
-                            .sort((a, b) => a - b)
-                            .map(midiToName)
-                            .join(' · ')
-                        : '—'}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="relative flex-1 min-h-0">
-                  <FallingNotesCanvas
-                    notes={notesState}
-                    currentTimeRef={songTimeRef}
-                    phase={phase}
-                    activeKeys={activeKeys}
-                    judgments={judgments}
-                    keyMapping={settings.keyMapping}
-                    showKeyLabels={effectiveShowLabels}
-                  />
-
-                  {phase === 'idle' && (
-                    <div className="pointer-events-none absolute inset-x-0 top-5 flex justify-center px-4">
-                      <div className="pointer-events-auto flex flex-wrap items-center gap-3 px-4 py-2 rounded-xl bg-[#121621]/90 border border-white/10 backdrop-blur-sm text-xs text-slate-200 shadow-lg">
-                        <strong className="text-white">{selectedSong.title}</strong>
-                        <span aria-hidden="true" className="text-slate-600">·</span>
-                        <span className="text-slate-400">
-                          Nhấn <strong className="font-mono text-white">Space</strong> hoặc bấm{' '}
-                          <strong className="text-[#06B6D4]">START</strong> để bắt đầu
-                        </span>
-                      </div>
+            {/* Synchronized Falling Notes + Virtual Piano Stage */}
+            <div
+              ref={stageScrollRef}
+              className="flex-1 min-h-0 flex flex-col overflow-x-auto overflow-y-hidden"
+            >
+              <div
+                className={`flex-1 min-h-0 flex flex-col ${
+                  settings.keyboardRange === '5oct'
+                    ? 'min-w-[1040px] lg:min-w-0 w-full'
+                    : settings.keyboardRange === '4oct'
+                    ? 'min-w-[840px] lg:min-w-0 w-full'
+                    : settings.keyboardRange === '3oct'
+                    ? 'min-w-[640px] md:min-w-0 w-full'
+                    : 'w-full'
+                }`}
+              >
+                {playMode === 'free' ? (
+                  <div className="flex-1 flex flex-col items-center justify-center p-6 text-center bg-gradient-to-b from-[#07090F] to-[#101524] space-y-3">
+                    <p className="text-sm font-semibold text-white">
+                      Chế độ Chơi Tự do · {keyboardLayout.config.label}
+                    </p>
+                    <p className="text-xs text-slate-400 max-w-lg leading-relaxed">
+                      Nhấn phím trực tiếp trên đàn, dùng bàn phím máy tính (dịch quãng bằng mũi tên ← / →) hoặc kết nối đàn MIDI ngoài để chơi cả hai tay.
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2 pt-1 text-xs font-mono text-slate-300">
+                      <span>Đang nhấn:</span>
+                      <span className="text-[#06B6D4]">
+                        {activeKeys.size > 0
+                          ? Array.from(activeKeys)
+                              .sort((a, b) => a - b)
+                              .map(midiToName)
+                              .join(' · ')
+                          : '—'}
+                      </span>
                     </div>
-                  )}
-                </div>
-              )}
+                  </div>
+                ) : (
+                  <div className="relative flex-1 min-h-0">
+                    <FallingNotesCanvas
+                      rangeId={settings.keyboardRange}
+                      notes={notesState}
+                      currentTimeRef={songTimeRef}
+                      phase={phase}
+                      activeKeys={activeKeys}
+                      judgments={judgments}
+                      keyMapping={effectiveKeyMapping}
+                      showKeyLabels={effectiveShowLabels}
+                    />
 
-              <PianoKeyboard
-                activeKeys={activeKeys}
-                targetKeys={targetKeys}
-                wrongFlashKeys={wrongFlashKeys}
-                keyMapping={settings.keyMapping}
-                showKeyLabels={effectiveShowLabels}
-                onKeyDown={(key: KeyConfig) => handleUserNoteOn(key.pitch, 0.88)}
-                onKeyUp={(key: KeyConfig) => handleUserNoteOff(key.pitch)}
-              />
+                    {phase === 'idle' && (
+                      <div className="pointer-events-none absolute inset-x-0 top-5 flex justify-center px-4">
+                        <div className="pointer-events-auto flex flex-wrap items-center gap-3 px-4 py-2 rounded-xl bg-[#121621]/90 border border-white/10 backdrop-blur-sm text-xs text-slate-200 shadow-lg">
+                          <strong className="text-white">{selectedSong.title}</strong>
+                          <span aria-hidden="true" className="text-slate-600">·</span>
+                          <span className="text-slate-400">
+                            {playMode === 'autoplay' ? (
+                              <>
+                                Bấm <strong className="text-[#06B6D4]">START</strong> để máy tính tự động chơi bản nhạc
+                              </>
+                            ) : (
+                              <>
+                                Nhấn <strong className="font-mono text-white">Space</strong> hoặc bấm{' '}
+                                <strong className="text-[#06B6D4]">START</strong> để bắt đầu
+                              </>
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {playMode === 'autoplay' && phase === 'finished' && (
+                      <div className="pointer-events-none absolute inset-x-0 top-5 flex justify-center px-4">
+                        <div className="pointer-events-auto flex flex-wrap items-center gap-3 px-4 py-2.5 rounded-xl bg-[#121621]/95 border border-[#06B6D4]/30 backdrop-blur-sm text-xs text-slate-200 shadow-lg">
+                          <strong className="text-white">
+                            Đã hoàn thành Auto-Play · {selectedSong.title}
+                          </strong>
+                          <button
+                            type="button"
+                            onClick={() => resetSongState(selectedSong, 'playing', 0, playbackSpeed, 'autoplay')}
+                            className="px-3 py-1 rounded-lg bg-[#06B6D4] text-[#090B12] font-semibold hover:bg-[#22D3EE] transition-colors whitespace-nowrap"
+                          >
+                            Nghe lại
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setPlayMode('falling');
+                              resetSongState(selectedSong, 'playing', 0, playbackSpeed, 'falling');
+                            }}
+                            className="px-3 py-1 rounded-lg bg-[#8B5CF6] text-white font-semibold hover:bg-[#7C3AED] transition-colors whitespace-nowrap"
+                          >
+                            Tự chơi bài này
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <PianoKeyboard
+                  rangeId={settings.keyboardRange}
+                  activeKeys={activeKeys}
+                  targetKeys={targetKeys}
+                  wrongFlashKeys={wrongFlashKeys}
+                  keyMapping={effectiveKeyMapping}
+                  showKeyLabels={effectiveShowLabels}
+                  onKeyDown={(key: KeyConfig) => handleUserNoteOn(key.pitch, 0.88)}
+                  onKeyUp={(key: KeyConfig) => handleUserNoteOff(key.pitch)}
+                />
+              </div>
             </div>
           </div>
         )}

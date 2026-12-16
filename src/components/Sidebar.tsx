@@ -73,7 +73,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </nav>
 
         <div className="p-4 border-t border-white/10 text-[11px] text-slate-500 leading-relaxed">
-          Lưu trữ cục bộ IndexedDB · Web Audio 25 phím (C4–C6)
+          Lưu trữ cục bộ IndexedDB · Web Audio 25–61 phím (C2–C7)
         </div>
       </aside>
 

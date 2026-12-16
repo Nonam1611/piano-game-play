@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Play, Square, Trash2, Plus, ZoomIn, ZoomOut } from 'lucide-react';
 import { NoteEvent } from '../types/piano';
 import { audioEngine } from '../utils/audioEngine';
-import { MAX_MIDI, midiToName, MIN_MIDI } from '../utils/musicTheory';
+import { FULL_MAX_MIDI, FULL_MIN_MIDI, midiToName } from '../utils/musicTheory';
 
 interface PianoRollEditorProps {
   notes: NoteEvent[];
@@ -13,9 +13,9 @@ interface PianoRollEditorProps {
 
 const ROW_HEIGHT = 18;
 const PITCH_ROWS = Array.from(
-  { length: MAX_MIDI - MIN_MIDI + 1 },
-  (_, i) => MAX_MIDI - i
-); // C6 down to C4
+  { length: FULL_MAX_MIDI - FULL_MIN_MIDI + 1 },
+  (_, i) => FULL_MAX_MIDI - i
+); // C7 down to C2
 const BLACK_SEMITONES = new Set([1, 3, 6, 8, 10]);
 
 export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
@@ -29,6 +29,7 @@ export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
   const [isPlayingPreview, setIsPlayingPreview] = useState(false);
   const [playheadTime, setPlayheadTime] = useState(0);
 
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
   const previewRafRef = useRef<number>(0);
 
@@ -36,6 +37,19 @@ export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
     () => notes.find((n) => n.id === selectedId) ?? null,
     [notes, selectedId]
   );
+
+  // Auto-scroll vertically so analyzed notes are centered in the 61-key Piano Roll
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const avgPitch =
+      notes.length > 0
+        ? notes.reduce((sum, n) => sum + n.pitch, 0) / notes.length
+        : 66;
+    const targetRow = FULL_MAX_MIDI - avgPitch;
+    const targetTop = Math.max(0, targetRow * ROW_HEIGHT - el.clientHeight / 2);
+    el.scrollTop = targetTop;
+  }, [notes.length]);
 
   const totalWidth = Math.max(680, Math.ceil((duration + 1) * pxPerSec));
   const beatSec = 60 / Math.max(40, bpm || 110);
@@ -59,7 +73,7 @@ export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
       return;
     }
     if (notes.length === 0) return;
-    audioEngine.ensureContext();
+    void audioEngine.unlock();
     setIsPlayingPreview(true);
 
     const sorted = [...notes].sort((a, b) => a.startTime - b.startTime);
@@ -262,7 +276,10 @@ export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
       )}
 
       {/* Scrollable Piano Roll Viewport */}
-      <div className="flex overflow-auto max-h-[380px] relative select-none">
+      <div
+        ref={scrollContainerRef}
+        className="flex overflow-auto max-h-[380px] relative select-none"
+      >
         {/* Sticky Left Pitch Ruler */}
         <div className="sticky left-0 z-20 w-14 shrink-0 bg-[#121621] border-r border-white/10">
           <div className="h-6 border-b border-white/10 bg-[#0E1118]" />
@@ -340,7 +357,7 @@ export const PianoRollEditor: React.FC<PianoRollEditorProps> = ({
 
             {/* Note Bars */}
             {notes.map((n) => {
-              const rowIdx = MAX_MIDI - n.pitch;
+              const rowIdx = FULL_MAX_MIDI - n.pitch;
               if (rowIdx < 0 || rowIdx >= PITCH_ROWS.length) return null;
               const isSelected = n.id === selectedId;
               const lowConfidence = n.confidence < 0.68;

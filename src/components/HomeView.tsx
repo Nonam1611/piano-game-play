@@ -37,7 +37,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             Không gian Luyện Đàn Piano Tương Tác &amp; Phân Tích Nhạc
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
-            Chơi đàn trực tiếp trên bàn phím ảo 2 quãng tám, tải nhạc lên để tách giai điệu thành nốt trên Piano Roll, luyện tập theo nốt rơi đồng bộ và nhận báo cáo chấm điểm 5 tiêu chí.
+            Chơi đàn trực tiếp trên bàn phím ảo mở rộng tới 5 quãng tám (61 phím C2–C7), tải nhạc lên để tách giai điệu cổ điển và hiện đại thành nốt trên Piano Roll, luyện tập theo nốt rơi đồng bộ và nhận báo cáo chấm điểm 5 tiêu chí.
           </p>
         </div>
 
@@ -92,7 +92,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {/* Quick Launch Modes */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-white">4 Chế độ Luyện đàn</h2>
+          <h2 className="text-base font-semibold text-white">5 Chế độ Chơi &amp; Luyện đàn</h2>
           <button
             type="button"
             onClick={() => onNavigate('practice')}
@@ -102,13 +102,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
           {(
             [
               {
                 mode: 'free' as PlayMode,
                 title: '1. Tự do (Free Play)',
-                desc: 'Chơi hợp âm đa âm, thử âm sắc và ghi âm tự do không giới hạn.',
+                desc: 'Chơi hợp âm đa âm, bật nhạc nền Studio Chill và ghi âm tự do.',
               },
               {
                 mode: 'falling' as PlayMode,
@@ -124,6 +124,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 mode: 'challenge' as PlayMode,
                 title: '4. Thử thách (Challenge)',
                 desc: 'Tốc độ chuẩn 1.0x, ẩn gợi ý phím và lưu xếp hạng S–D.',
+              },
+              {
+                mode: 'autoplay' as PlayMode,
+                title: '5. Auto-Play (Tự chơi)',
+                desc: 'Máy tính tự động đánh phím theo giai điệu kết hợp nhạc nền.',
               },
             ]
           ).map((item) => (

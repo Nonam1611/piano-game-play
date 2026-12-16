@@ -1,11 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { RotateCcw, Usb, Check } from 'lucide-react';
-import { UserSettings } from '../types/piano';
+import { KeyboardRangeId, UserSettings } from '../types/piano';
 import {
   CLASSIC_AWSE_KEY_MAPPING,
   DEFAULT_KEY_MAPPING,
   formatKeyCodeLabel,
-  PIANO_KEYS,
+  getKeyboardLayout,
+  KEYBOARD_RANGES,
 } from '../utils/musicTheory';
 import { DEFAULT_SETTINGS } from '../utils/storageDb';
 import { MidiDeviceInfo, WebMidiStatus } from '../utils/webMidi';
@@ -27,6 +28,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 }) => {
   const [capturingPitch, setCapturingPitch] = useState<number | null>(null);
   const [savedFlag, setSavedFlag] = useState(false);
+
+  const activeLayout = useMemo(
+    () => getKeyboardLayout(settings.keyboardRange),
+    [settings.keyboardRange]
+  );
 
   const flashSaved = () => {
     setSavedFlag(true);
@@ -73,7 +79,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div>
           <h1 className="text-xl lg:text-2xl font-bold text-white">Cài đặt Studio</h1>
           <p className="text-xs sm:text-sm text-slate-400 mt-1">
-            Tùy chỉnh gán phím (Key Mapping), ngưỡng xếp hạng S–D, dung sai nhịp và kết nối Web MIDI.
+            Tùy chỉnh phạm vi bàn phím (từ 25 đến 61 phím), gán phím (Key Mapping), ngưỡng xếp hạng S–D và kết nối Web MIDI.
           </p>
         </div>
         {savedFlag && (
@@ -84,6 +90,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </div>
 
+      {/* Section 0: Keyboard Range & Octave Shift */}
+      <section className="p-5 rounded-xl bg-[#121621] border border-white/10 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-semibold text-white">
+              Phạm vi Bàn phím Piano &amp; Dịch Quãng Tám
+            </h2>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Chọn 4 hoặc 5 quãng tám (C2–C7 · 61 phím) để chơi đầy đủ nhạc cổ điển, hợp âm tay trái và giai điệu quãng cao.
+            </p>
+          </div>
+          <span className="font-mono text-xs text-[#06B6D4] shrink-0">
+            {activeLayout.config.label}
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          {(Object.keys(KEYBOARD_RANGES) as KeyboardRangeId[]).map((rid) => {
+            const cfg = KEYBOARD_RANGES[rid];
+            const active = settings.keyboardRange === rid;
+            return (
+              <button
+                key={rid}
+                type="button"
+                onClick={() => {
+                  const nextMin = cfg.minMidi <= 36 ? -2 : cfg.minMidi <= 48 ? -1 : 0;
+                  const nextMax = cfg.maxMidi >= 96 ? 1 : 0;
+                  onUpdateSettings({
+                    ...settings,
+                    keyboardRange: rid,
+                    keyboardOctaveShift: Math.max(
+                      nextMin,
+                      Math.min(nextMax, settings.keyboardOctaveShift)
+                    ),
+                  });
+                  flashSaved();
+                }}
+                className={`p-3 rounded-lg border text-left transition-colors ${
+                  active
+                    ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-white'
+                    : 'bg-[#171C2A] border-white/10 text-slate-300 hover:border-white/25'
+                }`}
+              >
+                <div className="text-xs font-semibold">{cfg.shortLabel}</div>
+                <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                  {cfg.totalKeys} phím ({cfg.whiteCount} trắng)
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Section 1: Key Mapping */}
       <section className="p-5 rounded-xl bg-[#121621] border border-white/10 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -92,7 +151,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               Tùy chỉnh gán phím máy tính (Key Mapping)
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              Bấm vào một nốt bất kỳ bên dưới rồi nhấn phím trên bàn phím máy tính để gán lại (ESC để hủy).
+              Bấm vào một nốt bất kỳ bên dưới rồi nhấn phím trên bàn phím máy tính để gán lại (ESC để hủy). Dùng phím mũi tên ← / → trong Phòng đàn để dịch vùng phím sang quãng trầm hoặc cao.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -104,7 +163,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               }}
               className="px-3 py-1.5 rounded-lg text-xs font-medium bg-[#1B2132] text-slate-200 hover:bg-[#252D44] whitespace-nowrap"
             >
-              Mặc định 2 tầng (Z–M / Q–I)
+              Mặc định 2 tầng (Z–M / Q–P)
             </button>
             <button
               type="button"
@@ -119,16 +178,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-7 gap-2">
-          {PIANO_KEYS.map((key) => {
+        <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-9 gap-2">
+          {activeLayout.keys.map((key) => {
             const isCapturing = capturingPitch === key.pitch;
             const code = settings.keyMapping[key.pitch] || '';
+            const label = formatKeyCodeLabel(code);
             return (
               <button
                 key={key.pitch}
                 type="button"
                 onClick={() => setCapturingPitch(isCapturing ? null : key.pitch)}
-                className={`p-2.5 rounded-lg border text-left transition-colors ${
+                className={`p-2 rounded-lg border text-left transition-colors ${
                   isCapturing
                     ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-white'
                     : key.isBlack
@@ -136,12 +196,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     : 'bg-[#171C2A] border-white/10 hover:border-[#8B5CF6]/50'
                 }`}
               >
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex items-center justify-between text-xs gap-1">
                   <span className={key.isBlack ? 'text-[#06B6D4] font-semibold' : 'text-slate-300 font-semibold'}>
                     {key.noteName}
                   </span>
                   <span className="font-mono font-bold text-white px-1.5 py-0.5 rounded bg-black/40">
-                    {isCapturing ? '...' : formatKeyCodeLabel(code)}
+                    {isCapturing ? '...' : label || '—'}
                   </span>
                 </div>
               </button>
