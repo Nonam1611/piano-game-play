@@ -1,0 +1,6 @@
+{
+  "name": "Phím Đàn Studio",
+  "description": "Web đánh Piano ảo tương tác với phân tích giai điệu từ file nhạc tải lên, nốt nhạc rơi, chấm điểm độ chính xác và ghi âm.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
